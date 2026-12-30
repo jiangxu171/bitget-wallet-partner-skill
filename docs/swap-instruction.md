@@ -2,336 +2,288 @@
 
 ## Overview
 
-The Instruction Mode (also called "PayFi Swap") is an advanced swap API that gives partners **full control over transaction construction and submission**. Unlike Order Mode (which manages the full lifecycle), Instruction Mode returns raw calldata or instructions — the partner builds, signs, and submits the transaction.
-
-**When to use Instruction Mode vs Order Mode:**
+Instruction Mode (same-chain only) returns calldata or Solana instructions. You build, sign and broadcast the transaction.
 
 | Feature | Order Mode | Instruction Mode |
-|---------|-----------|------------------|
-| Complexity | Lower — API handles tx building | Higher — partner builds tx |
-| Supported features | Same-chain, cross-chain, gasless | Same-chain only, plus reverse quote |
-| Signing | Sign API-provided tx/hash | Build full tx from calldata, sign locally |
-| Submission | Via submitSwapOrder | Direct on-chain or via MEV batch send |
-| Reverse quote (minAmountOut) | ❌ | ✅ |
-| SOL instruction-level control | ❌ | ✅ (addressLookupTable + instructionLists) |
+|---------|------------|------------------|
+| Transaction building | API | You |
+| Scope | Same-chain, cross-chain, gasless | Same-chain only, plus reverse quote |
+| Submission | `submitSwapOrder` | Your RPC or `/pro/send` |
+| Reverse quote (`minAmountOut`) | ❌ | ✅ |
+| Solana instruction-level control | ❌ | ✅ |
 
-**API Host**: `https://bopenapi.bgwapi.io`
+**API Host**: `https://bopenapi.bgwapi.io`. All endpoints are `POST` with the HMAC headers from [authentication.md](authentication.md).
 
-**Supported Chains**: ETH, SOL, BNB Chain, Base, Polygon, Arbitrum, Morph (more chains by arrangement)
+**Supported chains**: `eth`, `bnb`, `matic`, `base`, `arbitrum`, `sol`, `morph`, `avax_c`, `hyperliquid`, `hyper_evm`, `robinhood`, `ink`, `arc` (see [chains.md](chains.md)).
+
+| Endpoint | Purpose |
+|----------|---------|
+| `/bgw-pro/swapx/pro/quote` | Price |
+| `/bgw-pro/swapx/pro/swap` | Calldata |
+| `/bgw-pro/swapx/pro/swapr` | Quote + build in one call, reverse quote |
+| `/bgw-pro/swapx/pro/send` | MEV-protected batch send |
+| `/bgw-pro/swapx/pro/signBgwSolTx` | Cosign fee-exempt Solana transactions |
+
+> ⚠️ **Slippage units differ from Order Mode.** Here slippage is a **percentage** (`1` = 1%). In Order Mode it is a decimal (`"0.01"` = 1%).
 
 ---
 
-## API Reference
-
-### 1. Quote (Get Price)
+## 1. Quote
 
 `POST /bgw-pro/swapx/pro/quote`
-
-Get a price estimate without building a transaction.
-
-**Request Headers**
-
-| Header | Description |
-|--------|-------------|
-| Content-Type | application/json |
-| Partner-Code | Your partner code (required) |
-
-**Request Parameters**
-
-| Parameter | Type | Required | Description |
-|-----------|------|----------|-------------|
-| fromChain | string | ✅ | Source chain (e.g., "sol", "bnb", "eth") |
-| fromContract | string | ✅ | Source token contract. Empty string `""` for native tokens |
-| fromAmount | string | ✅ | Input amount (human-readable, e.g., "1" = 1 token) |
-| toChain | string | ✅ | Destination chain (must equal fromChain — same-chain only) |
-| toContract | string | ✅ | Destination token contract |
-| fromSymbol | string | ❌ | Source token symbol |
-| toSymbol | string | ❌ | Destination token symbol |
-| fromAddress | string | ❌ | Sender address (needed if `estimateGas: true`) |
-| estimateGas | bool | ❌ | Whether to estimate gas (default false) |
-| market | string | ❌ | Specify market (e.g., "uniswap.v3"). Default: all markets |
-| feeRate | number | ❌ | Fee rate as decimal ratio (0.05 = 5%). Default: channel config. Pass 0 for no fee |
-| solMaxAccounts | number | ❌ | Max SOL accounts (limits route complexity, may affect price) |
-
-**Request Example**
-
-```json
-{
-  "fromSymbol": "USDT",
-  "fromContract": "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB",
-  "fromAmount": "1",
-  "fromChain": "sol",
-  "toSymbol": "USDC",
-  "toChain": "sol",
-  "toContract": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
-  "fromAddress": "ApPjjUmJuraNuFZ2n41TBzdshd3pmDEQvH6hFukQ1Yv2",
-  "estimateGas": true
-}
-```
-
-**Response Fields**
-
-| Field | Type | Description |
-|-------|------|-------------|
-| toAmount | string | Estimated output amount |
-| market | string | Best market/route (pass to swap endpoint) |
-| slippage | string | Recommended slippage (percentage, "2" = 2%) |
-| estimateRevert | bool | Whether the trade would revert on-chain |
-| gasLimit | number | Estimated gas limit (EVM) |
-| computeUnits | number | Estimated compute units (SOL) |
-
----
-
-### 2. Swap (Get Calldata)
-
-`POST /bgw-pro/swapx/pro/swap`
-
-Build a swap transaction. Returns calldata for EVM or serialized instructions for SOL.
-
-**Request Parameters**
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | fromChain | string | ✅ | Source chain |
-| fromContract | string | ✅ | Source token contract |
-| fromAmount | string | ✅ | Input amount (human-readable) |
-| toChain | string | ✅ | Destination chain (must equal fromChain) |
-| toContract | string | ✅ | Destination token contract |
-| fromAddress | string | ✅ | Sender address |
-| toAddress | string | ✅ | Receiver address |
-| market | string | ✅ | Market from quote response |
+| fromContract | string | ✅ | Source token; `""` for native ([rules](chains.md#native-token-address)) |
+| fromAmount | string | ✅ | Token units, or smallest-unit integer when `amountUnit=wei` |
+| toChain | string | ✅ | Must equal `fromChain` |
+| toContract | string | ✅ | Destination token |
+| fromSymbol / toSymbol | string | ❌ | Token symbols |
+| fromAddress | string | ❌ | Used for gas estimation |
+| toAddress | string | ❌ | Recipient |
+| txOrigin | string | ❌ | Initiator address passed to RFQ market makers to classify flow; may improve pricing. Falls back to `fromAddress` |
+| estimateGas | bool | ❌ | Default `false`; use with `fromAddress` |
+| market | string | ❌ | Restrict to a channel, e.g. `uniswap.v3`. All markets by default |
+| feeRate | number | ❌ | `0` or `0.0001`–`0.02`. Channel default if omitted; `0` for no fee |
+| feeRecipientEnabled | bool | ❌ | Real-time fee sharing (only when `feeRate > 0`) |
+| feeRecipientAddress | string | ❌ | Required when enabled, empty when disabled; configured in the API Portal |
+| solMaxAccounts | string | ❌ | SOL only: cap on accounts; may affect price |
+| solTxVersion | string | ❌ | SOL only: `v0` (default), `v1`, `preferV1` |
+| amountUnit | string | ❌ | `token` (default) or `wei`, see below |
+
+**`amountUnit`** applies to `/quote` and `/swap`. Values are case-sensitive (`WEI` is a parameter error). With `wei`, `fromAmount` and `toMinAmount` must be integers greater than 0 (no decimals or scientific notation), and the response echoes `amountUnit: "wei"` with amounts in the same unit.
+
+**Response** (`data`): `toAmount`, `market` (pass to `/swap`), `slippage` (percentage), `estimateRevert`, `gasLimit` (EVM), `computeUnits` (SOL), `amountUnit`.
+
+```json
+{
+  "fromChain": "bnb",
+  "toChain": "bnb",
+  "fromContract": "0x55d398326f99059ff775485246999027b3197955",
+  "toContract": "0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d",
+  "fromAmount": "1",
+  "fromAddress": "0xYourAddress",
+  "estimateGas": true
+}
+```
+
+---
+
+## 2. Swap (Get Calldata)
+
+`POST /bgw-pro/swapx/pro/swap`
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
 | fromSymbol | string | ❌ | Source token symbol |
+| fromContract | string | ✅ | Source token; `""` for native ([rules](chains.md#native-token-address)) |
+| fromAmount | string | ✅ | Token units, or smallest-unit integer when `amountUnit=wei` |
+| fromChain | string | ✅ | Source chain |
 | toSymbol | string | ❌ | Destination token symbol |
-| slippage | number | ❌ | Slippage percentage (e.g., 1 = 1%). Default: system config |
-| toMinAmount | string | ❌ | Minimum output. If not set, calculated from slippage |
-| feeRate | number | ❌ | Fee rate as decimal ratio (0.05 = 5%) |
-| executorAddress | string | ❌ | If tx sender differs from fromAddress |
-| solMaxAccounts | number | ❌ | Max SOL accounts |
-| feePayer | string | ❌ | SOL: who pays for account creation fees |
-| deadline | number | ❌ | Tx expiry in seconds (default 600) |
-| protocols | string | ❌ | Protocol filter |
-| requestMod | string | ❌ | `"simple"` or `"rich"` response mode |
+| toContract | string | ✅ | Destination token; `""` for native |
+| toChain | string | ✅ | Must equal `fromChain` |
+| toMinAmount | string | ❌ | Minimum output, same unit as `amountUnit`; derived from slippage if omitted |
+| fromAddress | string | ✅ | Debit address |
+| toAddress | string | ✅ | Recipient |
+| txOrigin | string | ❌ | Initiator address passed to RFQ market makers; falls back to `fromAddress` |
+| slippage | number | ❌ | Percentage (`1` = 1%); recommended value if omitted |
+| market | string | ✅ | `market` from the quote |
+| feeRate | number | ❌ | `0` or `0.0001`–`0.02`. Channel default if omitted; `0` for no fee |
+| feeRecipientEnabled | bool | ❌ | Real-time fee sharing (only when `feeRate > 0`) |
+| feeRecipientAddress | string | ❌ | Required when enabled, empty when disabled; configured in the API Portal |
+| executorAddress | string | ❌ | Executor contract; required if `fromAddress` does not send the transaction |
+| solMaxAccounts | string | ❌ | SOL only: cap on accounts; unlimited by default |
+| feePayer | string | ❌ | SOL: who pays account creation fees (default `fromAddress`) |
+| deadline | number | ❌ | Seconds. If omitted or `0`: `eth` 300, other chains 120. Max 10 minutes |
+| protocols | string | ❌ | Protocol list; all supported protocols by default |
+| requestMod | string | ❌ | `simple` or `rich` |
+| solTxVersion | string | ❌ | SOL only: `v0` (default), `v1`, `preferV1`. Same value as in the quote |
+| amountUnit | string | ❌ | `token` (default) or `wei`, see [Quote](#1-quote) |
 
-**Response Fields (EVM)**
-
-| Field | Type | Description |
-|-------|------|-------------|
-| id | string | Order ID |
-| market | string | Route used |
-| contract | string | Router contract address |
-| calldata | string | Transaction calldata (hex) |
-| deadline | number | Expiry in seconds |
-| computeUnits | number | Compute units (primarily for SOL; may appear in EVM responses but can be ignored) |
-
-**Response Fields (SOL)**
-
-| Field | Type | Description |
-|-------|------|-------------|
-| id | string | Order ID |
-| market | string | Route used |
-| calldata | string | Serialized transaction (base58) |
-| computeUnits | number | Compute units |
-| addressLookupTableAccount | string[] | Lookup table pubkeys for Versioned Transaction |
-| instructionLists | object[] | Individual instructions for custom tx assembly |
-
-**SOL instructionLists element:**
-
-| Field | Type | Description |
-|-------|------|-------------|
-| programId | string | Program public key |
-| accounts | object[] | Account list (`pubkey`, `isSigner`, `isWritable`) |
-| data | string | Base64-encoded instruction data |
-
----
-
-### 3. Reverse Quote Swap (swapr)
-
-`POST /bgw-pro/swapx/pro/swapr`
-
-Combines quote + tx building in one call. Supports two modes:
-
-- **exactIn** — User specifies input amount → system calculates output
-- **minAmountOut** — User specifies desired minimum output → system calculates required input
-
-**Request Parameters**
-
-| Parameter | Type | Required | Default | Description |
-|-----------|------|----------|---------|-------------|
-| fromChain | string | ✅ | — | Chain identifier |
-| fromContract | string | ✅ | — | Source token contract |
-| toContract | string | ✅ | — | Destination token contract |
-| amount | string | ✅ | — | Amount (meaning depends on requestMode) |
-| requestMode | string | ✅ | — | `"exactIn"` or `"minAmountOut"` |
-| fromAddress | string | ✅ | — | Sender address |
-| toAddress | string | ✅ | — | Receiver address |
-| feeRate | float64 | ✅ | — | Fee rate as decimal ratio (0.05 = 5%), must ≥ 0 |
-| slippage | string | ❌ | "0.5" | Slippage percentage |
-| deadline | int | ❌ | 600 | Expiry in seconds |
-| executorAddress | string | ❌ | — | If tx sender differs from fromAddress |
-
-**Response Fields**
-
-| Field | Type | Description |
-|-------|------|-------------|
-| id | string | Order ID |
-| amountIn | string | Input amount |
-| expectedAmountOut | string | Expected output |
-| minAmountOut | string | Minimum output (with slippage) |
-| priceImpact | string | Price impact percentage |
-| recommendSlippage | number | Recommended slippage |
-| expiresAt | number | Expiry timestamp (Unix seconds) |
-| market | string | Route used |
-| txs[] | object[] | Transaction list |
-| fee | object | Fee breakdown |
-
-**txs[] element:**
-
-| Field | Type | Description |
-|-------|------|-------------|
-| chainId | number | Chain ID |
-| to | string | Target contract |
-| calldata | string | Transaction calldata |
-| function | string | Function name |
-| gasLimit | string | Gas limit |
-| gasPrice | string | Gas price |
-| nonce | number | Nonce |
-| value | string | ETH value |
-
----
-
-### 4. MEV Batch Send
-
-`POST /bgw-pro/swapx/pro/send`
-
-Submit signed transactions with MEV protection.
-
-**Request Parameters**
-
-| Parameter | Type | Required | Description |
-|-----------|------|----------|-------------|
-| chain | string | ✅ | Chain name |
-| txs[] | object[] | ✅ | Transaction list (max 100) |
-
-**txs[] element:**
-
-| Parameter | Type | Required | Description |
-|-----------|------|----------|-------------|
-| id | string | ✅ | Order ID (from swap/swapr response) |
-| chain | string | ✅ | Chain name |
-| rawTx | string | ✅ | Signed transaction hex |
-| from | string | ✅ | Sender address |
-| nonce | number | ✅ | Transaction nonce |
-| provider | string | ❌ | Send provider |
-
-**Response Fields**
+**Response** (`data`)
 
 | Field | Description |
 |-------|-------------|
-| result[].id | Order ID |
-| result[].code | Result code (0 = success) |
-| result[].txHash | Transaction hash |
+| id | Order ID (needed for `/send`) |
+| market | Channel |
+| contract | EVM: router to call (`to`) |
+| calldata | EVM: hex data. SOL: unsigned serialized transaction, encoded as `encoding` |
+| deadline | Validity in **seconds from now** (not a timestamp) |
+| computeUnits | SOL compute unit limit (ignore on EVM) |
+| amountUnit | Echoed as `wei` only when the request used `wei` |
+| toAmount / minToAmount | Simple mode estimate and minimum |
+| outAmount / minAmount | Rich mode estimate and minimum; rich mode also returns `slippage`, `priceImpact`, token prices, `routePath`, `gasFee`, `swapFee`, `swapTransaction` |
+| version / encoding | SOL: `v0`/`v1`, `base58`/`base64` |
+| priorityFeeLamports, loadedAccountsDataSizeLimit, heapSize | SOL v1 only |
+| addressLookupTableAccount | SOL v0: lookup tables (not returned for v1) |
+| instructionLists | SOL: `programId`, `accounts[]` (`pubkey`, `isSigner`, `isWritable`), `data` (base64) |
+
+Responses carry `security-*` headers. Verify them before signing: [response-signature.md](response-signature.md).
+
+### Building the EVM transaction
+
+- `to` = `contract`, `data` = `calldata`
+- `value` = input amount in wei when selling the native coin, otherwise `0`
+- When selling an ERC-20, the owner must have approved `contract` for at least the input amount. Approve the exact amount rather than unlimited unless the user asks otherwise
+- Gas, nonce and chain ID come from your RPC or [chain-query.md](chain-query.md)
 
 ---
 
-## Integration Flow
+## 3. Reverse Quote Swap (swapr)
 
-### Standard Flow (exactIn)
+`POST /bgw-pro/swapx/pro/swapr`
+
+> This endpoint has **no public quota by default**; access is limited to scenarios such as solvers and payments. Request quota from bgw_devsupport@bitget.com.
+
+| Parameter | Type | Required | Default | Description |
+|-----------|------|----------|---------|-------------|
+| fromChain | string | ✅ | — | Chain |
+| fromContract / toContract | string | ✅ | — | Tokens |
+| amount | string | ✅ | — | Meaning depends on `requestMode` |
+| requestMode | string | ✅ | — | `exactIn` (amount = input) or `minAmountOut` (amount = desired minimum output) |
+| fromAddress / toAddress | string | ✅ | — | 1–256 characters |
+| feeRate | float64 | ✅ | — | `0` or `0.0001`–`0.02` |
+| slippage | string | ❌ | `"0.5"` | Percentage |
+| deadline | int | ❌ | `eth` 600, others 300 | Seconds, max 10 minutes |
+| executorAddress | string | ❌ | — | If the sender differs from `fromAddress` |
+
+With `minAmountOut`, the transaction reverts if execution cannot satisfy the amount. Error `80008` means the reverse calculation did not converge.
+
+**Response** (`data`): `id`, `amountIn`, `expectedAmountOut`, `minAmountOut`, `priceImpact`, `recommendSlippage`, `expiresAt` (Unix seconds), `market`, `txs[]`, `fee` (`totalAmountInUsd`, `platformFee.amountInUsd`, `platformFee.items[]`).
+
+**`txs[]`**: `chainId`, `to`, `calldata`, `function`, `gasLimit`, `gasPrice`, `nonce`, `value`.
+
+---
+
+## 4. MEV Batch Send
+
+`POST /bgw-pro/swapx/pro/send`
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| chain | string | ✅ | Chain name (≤64) |
+| txs | object[] | ✅ | Up to 100 |
+| txs[].id | string | ✅ | Order ID from `swap` / `swapr` |
+| txs[].chain | string | ✅ | Chain name |
+| txs[].rawTx | string | ✅ | Signed transaction (≤8192 characters) |
+| txs[].from | string | ✅ | Sender |
+| txs[].nonce | number | ✅ | ≥ 0 |
+| txs[].provider | string | ❌ | Send provider |
+
+**Response**: `data.result[]` with `id`, `code` (`0` = success), `txHash`, `message`. Check each item; `status: 0` does not mean every transaction was accepted.
+
+---
+
+## 5. Solana Fee-Exempt Cosign (signBgwSolTx)
+
+`POST /bgw-pro/swapx/pro/signBgwSolTx`
+
+For a **fee-exempt** Solana transaction you assembled from instructions and that needs a BGW cosignature before broadcast.
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| chain | string | ✅ | `sol` |
+| transaction | string | ✅ | base58 (v0) or base64 (v1), 1–8192 characters |
+
+**Response** `data`: `transaction` (cosigned, same encoding), `version`, `encoding`.
+
+---
+
+## Fast Mode and Full Mode
+
+| | Fast Mode | Full Mode |
+|---|-----------|-----------|
+| `market` | `bgwevmaggregator` (EVM), `bgwAggregator` (Solana) | `bgwaggregatorplus` |
+| Sources | Curated RFQ + all AMM pools | All RFQ + all AMM pools |
+| Strength | Fill rate and latency | Price on large orders |
+
+Full Mode needs to be enabled by the business team and is Instruction Mode only. Do not use it as the sole quote source: quote both, simulate both, and use the route that passes simulation and offers the better price; fall back to Fast Mode otherwise.
+
+---
+
+## Integration Flows
+
+### Standard (exactIn)
 
 ```
-1. Call /quote → get toAmount, market, slippage
-2. Show user: "Swap X TokenA → ~Y TokenB"
-3. User confirms
-4. Call /swap with market from step 1
-5. Build tx from calldata response:
-   - EVM: { to: contract, data: calldata, gas, nonce, chainId, value }
-   - SOL: Deserialize calldata or assemble from instructionLists
-6. Sign with wallet
-7. Submit on-chain (direct broadcast or via /send for MEV protection)
+1. /quote → toAmount, market, slippage
+2. User confirms
+3. /swap with that market
+4. Verify security-* headers
+5. Build and sign (approve first if needed)
+6. Broadcast via RPC or /send
 ```
 
-### Reverse Quote Flow (minAmountOut)
+### Reverse quote (minAmountOut)
 
 ```
-1. User says "I want at least 10 USDC"
-2. Call /swapr with requestMode: "minAmountOut", amount: "10"
-3. Response tells you amountIn (how much input token needed)
-4. Show user: "Need X TokenA to get ≥ 10 USDC"
-5. User confirms
-6. Build and sign txs from response
-7. Submit on-chain
+1. /swapr with requestMode "minAmountOut"
+2. Show amountIn; user confirms
+3. Verify headers, sign txs, broadcast before expiresAt
 ```
 
-### SOL Transaction Assembly
+### Solana transaction assembly
 
-For Solana, you have two options:
+**Option A — serialized `calldata`**
 
-**Option A: Use serialized calldata** (simpler)
 ```javascript
-const tx = VersionedTransaction.deserialize(bs58.decode(response.data.calldata));
-tx.sign([wallet]);
+const bytes = data.encoding === "base64" ? Buffer.from(data.calldata, "base64") : bs58.decode(data.calldata);
+const tx = VersionedTransaction.deserialize(bytes);
+tx.sign([keypair]);
 const txHash = await connection.sendRawTransaction(tx.serialize());
 ```
 
-**Option B: Use instructionLists** (more control)
-```javascript
-const lookupTables = await Promise.all(
-  response.data.addressLookupTableAccount.map(addr =>
-    connection.getAddressLookupTable(new PublicKey(addr))
-  )
-);
+**Option B — `instructionLists` (v0)**
 
-const instructions = response.data.instructionLists.map(ix => ({
-  programId: new PublicKey(ix.programId),
-  keys: ix.accounts.map(a => ({
-    pubkey: new PublicKey(a.pubkey),
-    isSigner: a.isSigner,
-    isWritable: a.isWritable
-  })),
-  data: Buffer.from(ix.data, 'base64')
+```javascript
+const lookupTables = (await Promise.all(
+    data.addressLookupTableAccount.map((a) => connection.getAddressLookupTable(new PublicKey(a)))
+)).map((r) => r.value);
+
+const instructions = data.instructionLists.map((ix) => new TransactionInstruction({
+    programId: new PublicKey(ix.programId),
+    keys: ix.accounts.map((a) => ({
+        pubkey: new PublicKey(a.pubkey),
+        isSigner: a.isSigner,
+        isWritable: a.isWritable,
+    })),
+    data: Buffer.from(ix.data, "base64"),
 }));
 
+const { blockhash } = await connection.getLatestBlockhash();
 const message = new TransactionMessage({
-  payerKey: wallet.publicKey,
-  recentBlockhash: blockhash,
-  instructions
+    payerKey: keypair.publicKey,
+    recentBlockhash: blockhash,
+    instructions,
 }).compileToV0Message(lookupTables);
 
 const tx = new VersionedTransaction(message);
-tx.sign([wallet]);
+tx.sign([keypair]);
 ```
+
+**Solana v1**: `calldata` is base64 and must be broadcast with `encoding: "base64"`. `computeUnits`, `priorityFeeLamports` (total, not per CU), `loadedAccountsDataSizeLimit` and `heapSize` are already in `calldata`. If you assemble it yourself, set `transactionConfig` to those four values (leave heap size unset when not returned); `instructionLists` then has no ComputeBudget instructions. `@solana/web3.js` 1.99.0 can parse v1 messages but cannot serialize or sign them, so use `v0` unless your library fully supports v1.
 
 ---
 
 ## FAQ
 
-### Q: What's the difference between /swap and /swapr?
+### Q: `/swap` or `/swapr`?
 
-`/swap` only supports `exactIn` (specify input amount). `/swapr` supports both `exactIn` AND `minAmountOut` (specify desired output). Use `/swapr` when you need reverse quoting.
+`/swap` is `exactIn` only. `/swapr` also does reverse quoting but needs quota.
 
-### Q: Can I use Instruction Mode for cross-chain swaps?
+### Q: Cross-chain?
 
-No. Instruction Mode is **same-chain only** (`fromChain == toChain`). Use Order Mode for cross-chain.
+Not supported here; use [Order Mode](swap-order.md).
 
-### Q: Why use /send instead of broadcasting directly?
+### Q: Why use `/send`?
 
-`/send` provides MEV protection — transactions are sent through private channels to avoid frontrunning. This is especially important for large trades on competitive DEXes.
+It submits through private channels to avoid frontrunning.
 
-### Q: How do I handle the feeRate parameter?
+### Q: How is `feeRate` expressed?
 
-`feeRate` is a **decimal ratio** representing the fee percentage:
-- `feeRate: 0` → no fee
-- `feeRate: 0.01` → 1% fee
-- `feeRate: 0.05` → 5% fee
+A decimal fraction: `0.01` = 1%. Allowed values: `0` or `0.0001`–`0.02`. Anything else returns `80018`.
 
-> Note: In the quote/swap endpoints, `feeRate` is a number. In swapr, it's the same semantic but typed as float64. If not set, the channel's default fee rate applies.
+### Q: Very large calldata?
 
-### Q: What happens if /swapr minAmountOut can't converge?
-
-Returns error code `80008`. The algorithm couldn't find a path to deliver the requested minimum output. Suggestions:
-1. Reduce the `amount` (requested output)
-2. Increase `slippage`
-3. Try a different token pair
-
-### Q: The calldata is very large — is that normal?
-
-Yes. Complex multi-hop routes can produce large calldata. EVM calldata can be 1-5KB. SOL serialized transactions are typically smaller but may include many instructions.
+Normal for multi-hop routes (EVM calldata can be several KB).

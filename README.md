@@ -1,73 +1,59 @@
 # Bitget Wallet Partner Skill
 
-API integration guide and troubleshooting assistant for the Bitget Wallet Open Platform.
+Agent skill for partners of the Bitget Wallet Open Platform: execute trades through the ToB API, and integrate or troubleshoot it.
 
 ## What It Does
 
-When partners encounter issues integrating Bitget Wallet APIs, this skill provides:
-
-- ✅ **Quick diagnosis** — Identify root cause from error codes, symptoms, and parameters
-- ✅ **Actionable solutions** — Code examples and parameter adjustment guidance
-- ✅ **Proactive prevention** — Common pitfalls and best practices
+- ✅ **Trade execution** — quote, create, verify, sign, submit and track same-chain and cross-chain swaps, with user confirmation and pre-sign checks
+- ✅ **Quick diagnosis** — root cause from error codes, symptoms and parameters
+- ✅ **Actionable solutions** — code examples and parameter guidance
 
 ## API Coverage
 
 | Module | Doc | Core Capabilities |
 |--------|-----|-------------------|
-| [Authentication](docs/authentication.md) | auth | API Key setup, HMAC-SHA256 signing, IP whitelist, code examples (Python/Node/Go/Java) |
-| [Swap Order](docs/swap-order.md) | swap-order | Same-chain/cross-chain swaps, Gasless (EIP-7702), signing, order tracking |
-| [Market Data](docs/market-data.md) | market-data | K-line (9 periods), transaction stats (buy/sell breakdown), batch queries |
-| [Token](docs/token.md) | token | Token info, rankings, liquidity, security audit (full labelName mapping) |
+| Authentication | [authentication.md](docs/authentication.md) | HMAC-SHA256 signing (Node/Python/Go/Java), official SDKs |
+| Order Mode | [swap-order.md](docs/swap-order.md) | Same-chain/cross-chain swaps, gasless (EIP-7702), MEV protection, order tracking, reconciled fees |
+| Instruction Mode | [swap-instruction.md](docs/swap-instruction.md) | Calldata / Solana instructions, reverse quote, batch send |
+| Response Verification | [response-signature.md](docs/response-signature.md) | RSA verification of trade responses |
+| Chains | [chains.md](docs/chains.md) | Support matrix, limits, zero slippage, bridge addresses |
+| Error Codes | [error-codes.md](docs/error-codes.md) | 80000–80030 with actions |
+| Chain Query | [chain-query.md](docs/chain-query.md) | Balance, gas price, broadcast, transaction detail |
+| RWA | [rwa.md](docs/rwa.md) | RWA swaps, dividend claim |
+| Market Data | [market-data.md](docs/market-data.md) | K-line, transaction stats, batch queries, WebSocket |
+| Token | [token.md](docs/token.md) | Token info, rankings, liquidity, security audit |
 
 ## Getting Started
 
-1. **Get credentials** — Contact your Bitget Wallet integration representative for your API Key + Secret
-2. **Set up authentication** — Follow [authentication.md](docs/authentication.md) to implement HMAC signing
-3. **Whitelist IPs** — Provide your server IPs to your representative
-4. **Start integrating** — Use test credentials for development, switch to production when ready
+1. **Install** — ask your agent: `Install https://github.com/bitget-wallet-ai-lab/bitget-wallet-partner-skill`
+2. **Get credentials** — apply at https://portal-web3.bitget.com
+3. **Set environment variables** on the machine where the agent runs:
 
-> Test credentials (2 QPS, no whitelist needed): see [authentication.md](docs/authentication.md#testing-credentials)
+   | Variable | Purpose |
+      |----------|---------|
+   | `TOB_API_KEY`, `TOB_API_SECRET` | API authentication |
+   | `EVM_PRIVATE_KEY`, `<CHAIN>_RPC_URL` | Signing and checks on EVM chains |
+   | `SOL_PRIVATE_KEY` | Signing on Solana |
 
-## Quick Links
+4. **Trade** — e.g. `Use bitget-wallet-partner Order Mode to swap 2 USDC for native ETH on Base mainnet.`
 
-- [Official API Docs](https://web3.bitget.com/zh-CN/docs)
-- [Authentication](https://web3.bitget.com/zh-CN/docs/authentication/)
-- [Swap Order API](https://web3.bitget.com/zh-CN/docs/swap-order)
-- [Market Data API](https://web3.bitget.com/zh-CN/docs/market/market-price)
-- [Token API](https://web3.bitget.com/zh-CN/docs/market/token)
+> ⚠️ Trades move real funds. Use a dedicated wallet with a limited balance, never paste keys into the chat, and review each confirmation.
 
 ## Supported Chains
 
-**Swap Order** (7 chains with Gasless support):
+- **Swaps**: EVM chains, Solana, Tron, Bitcoin and more, with different same-chain / cross-chain support per chain
+- **Gasless**: Ethereum, BNB Chain, Base, Arbitrum, Polygon, Solana, Morph, HyperEVM, Robinhood, Arc, Tron (cross-chain)
 
-| Chain | Code | noGas Minimum |
-|-------|------|--------------|
-| Ethereum | eth | $5 |
-| Solana | sol | $5 |
-| BNB Chain | bnb | $5 |
-| Base | base | $5 |
-| Arbitrum | arbitrum | $5 |
-| Polygon | matic | $5 |
-| Morph | morph | $1 |
+Full tables and minimums: [chains.md](docs/chains.md).
 
-**Market Data**: 32 chains (see [market-data.md](docs/market-data.md))
+## Official Docs
 
-## Error Code Reference
-
-| Code | Description | Action |
-|------|-------------|--------|
-| 80000 | Internal system error | Retry |
-| 80001 | Insufficient balance | Reduce amount |
-| 80002 | Amount too low | Increase amount |
-| 80003 | Amount too high | Reduce amount |
-| 80004 | Order expired | Re-create order |
-| 80005 | Insufficient liquidity | Try different route |
-| 80006 | Invalid parameters | Check required fields |
-| 80007 | Invalid Partner | Check Partner-Code |
-| 80014 | Order not found | Verify orderId |
-| 80015 | Duplicate submission | Check order status |
-
-Full error code table: [swap-order.md](docs/swap-order.md#error-codes)
+- [Documentation home](https://web3.bitget.com/en/docs)
+- [Authentication](https://web3.bitget.com/en/docs/authentication)
+- [Order Mode API](https://web3.bitget.com/en/docs/trading/order-mode)
+- [Instruction Mode API](https://web3.bitget.com/en/docs/trading/instruction-mode)
+- [Market & Price API](https://web3.bitget.com/en/docs/market/market-price)
+- [Token API](https://web3.bitget.com/en/docs/market/token)
 
 ## License
 

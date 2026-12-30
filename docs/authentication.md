@@ -8,38 +8,27 @@
 
 ## Getting Your API Credentials
 
-Each partner receives a unique **API Key** and **API Secret** from the Bitget Wallet integration team.
+Apply for an **API Key** and **API Secret** at https://portal-web3.bitget.com.
 
-- Contact your Bitget Wallet integration representative to apply for credentials
-- Default rate limits are defined per endpoint; request higher limits through your representative if needed
-- Each API Key is bound to specific server IPs — provide your IP whitelist to your representative before going live
-
-### Testing Credentials
-
-For development and testing, you can use the public test credentials (no IP whitelist required, 2 QPS limit):
-
-```
-API Key:    6AE25C9BFEEC4D815097ECD54DDE36B9A1F2B069
-API Secret: C2638D162310C10D5DAFC8013871F2868E065040
-```
-
-> ⚠️ **Do not use test credentials in production.** They have strict rate limits and are shared by all developers.
+- Keep the API Secret on your server. Never ship it to a browser or mobile client, and never commit it.
+- Rate limits apply per key; ask your Bitget Wallet representative if you need more.
 
 ---
 
 ## Request Authentication
 
-### Required Headers
+All HTTP endpoints (Order Mode, Instruction Mode, Market, Token, Chain Query, RWA) use the same HMAC headers. The [WebSocket service](market-data.md#websocket-real-time-data) uses a different signature algorithm.
 
-Every API request must include these headers:
+### Required Headers
 
 | Header | Description |
 |--------|-------------|
+| `Content-Type` | `application/json` |
 | `x-api-key` | Your API Key |
 | `x-api-timestamp` | Request timestamp in milliseconds (must be within ±10 minutes of server time) |
 | `x-api-signature` | HMAC-SHA256 signature (see below) |
 
-> **Note**: Swap Order endpoints use `Partner-Code` header instead of the HMAC signature headers. Market Data and Token endpoints use the HMAC authentication described here.
+No partner code header is needed; the partner is identified by the API Key.
 
 ---
 
@@ -47,47 +36,114 @@ Every API request must include these headers:
 
 ### Step 1: Build the Signature Content
 
-Construct a JSON object with the following fields, **sorted by key in lexicographic order**:
+Construct a JSON object with these fields, **keys sorted lexicographically**:
 
 | Field | Value |
 |-------|-------|
-| `apiPath` | Request path without query parameters (e.g., `/bgw-pro/market/v3/coin/getKline`) |
-| `body` | Request body as a JSON string (for POST requests) |
+| `apiPath` | Request path without query parameters (e.g. `/bgw-pro/swapx/order/getSwapPrice`) |
+| `body` | The raw request body string, **exactly as sent** (do not re-serialize or sort its keys) |
 | `x-api-key` | Your API Key |
 | `x-api-timestamp` | Timestamp string (milliseconds) |
 | Any query params | Key-value pairs from the URL query string |
 
-**Example**: For a request to `/swap/api/test?param1=test1&param2=test2` with body `{"data":"test"}`:
+**Example**: a request to `/swap/api/test?param1=test1&param2=test2` with body `{"data":"test"}`:
 
 ```json
-{
-  "apiPath": "/swap/api/test",
-  "body": "{\"data\":\"test\"}",
-  "param1": "test1",
-  "param2": "test2",
-  "x-api-key": "your_api_key",
-  "x-api-timestamp": "17200001"
-}
+{"apiPath":"/swap/api/test","body":"{\"data\":\"test\"}","param1":"test1","param2":"test2","x-api-key":"your_api_key","x-api-timestamp":"17200001"}
 ```
 
-### Step 2: Generate the Signature
+### Step 2: Serialize and Sign
 
-1. JSON-serialize the sorted content object
-2. Compute HMAC-SHA256 using your **API Secret** as the key
+1. Serialize the content object as compact JSON (no spaces), following Go `json.Marshal` escaping:
+   - `<`, `>`, `&` are written as `\u003c`, `\u003e`, `\u0026`
+   - `=`, `'` and non-ASCII characters are written as-is
+2. Compute HMAC-SHA256 with your **API Secret** as the key
 3. Base64-encode the result
+
+> A serializer with different escaping produces intermittent 403s that depend on the body content, for example `=` in a base64 Solana transaction.
 
 ---
 
 ## Code Examples
 
+### Node.js (18+)
+
+A signing helper plus a request function. The other guides in this skill reuse `bgwPost`.
+
+```javascript
+// bgw.mjs
+import crypto from "node:crypto";
+
+const HOST = "https://bopenapi.bgwapi.io";
+
+const goStyleJson = (value) =>
+  JSON.stringify(value).replace(/[<>&]/g, (c) => "\\u00" + c.charCodeAt(0).toString(16));
+
+export function getSignature(apiPath, body, apiKey, apiSecret, timestamp, queryParams = {}) {
+  const content = {
+    apiPath,
+    body,
+    "x-api-key": apiKey,
+    "x-api-timestamp": timestamp,
+  };
+  for (const [key, value] of Object.entries(queryParams)) content[key] = String(value);
+
+  const sorted = Object.fromEntries(Object.keys(content).sort().map((k) => [k, content[k]]));
+  return crypto.createHmac("sha256", apiSecret).update(goStyleJson(sorted)).digest("base64");
+}
+
+export async function bgwPost(apiPath, payload) {
+  const apiKey = process.env.TOB_API_KEY;
+  const apiSecret = process.env.TOB_API_SECRET;
+  if (!apiKey || !apiSecret) throw new Error("TOB_API_KEY / TOB_API_SECRET is not set");
+
+  const reqBody = JSON.stringify(payload); // sign and send this exact string
+  const timestamp = Date.now().toString();
+
+  const res = await fetch(HOST + apiPath, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "x-api-key": apiKey,
+      "x-api-timestamp": timestamp,
+      "x-api-signature": getSignature(apiPath, reqBody, apiKey, apiSecret, timestamp),
+    },
+    body: reqBody,
+  });
+
+  const raw = await res.text(); // keep the raw text for response verification
+  if (!res.ok) throw new Error(`HTTP ${res.status}: ${raw}`);
+  return { json: JSON.parse(raw), raw, reqBody, headers: res.headers };
+}
+```
+
+```javascript
+import { bgwPost } from "./bgw.mjs";
+
+const { json } = await bgwPost("/bgw-pro/swapx/order/getSwapPrice", {
+  fromChain: "base",
+  fromContract: "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+  fromAmount: "2",
+  toChain: "base",
+  toContract: "",
+  fromAddress: "0xYourAddress",
+});
+console.log(json);
+```
+
 ### Python
 
 ```python
-import hmac
-import hashlib
 import base64
+import hashlib
+import hmac
 import json
 import time
+
+import requests
+
+HOST = "https://bopenapi.bgwapi.io"
+
 
 def signature(path, api_key, api_secret, timestamp, query=None, body=""):
     content = {
@@ -98,69 +154,26 @@ def signature(path, api_key, api_secret, timestamp, query=None, body=""):
     }
     if query:
         content.update(query)
-    
-    # Sort keys lexicographically
-    sorted_content = json.dumps(dict(sorted(content.items())), separators=(',', ':'))
-    
-    # HMAC-SHA256 + Base64
-    mac = hmac.new(api_secret.encode(), sorted_content.encode(), hashlib.sha256)
+
+    serialized = json.dumps(dict(sorted(content.items())), separators=(",", ":"), ensure_ascii=False)
+    for char in "<>&":
+        serialized = serialized.replace(char, "\\u%04x" % ord(char))
+
+    mac = hmac.new(api_secret.encode(), serialized.encode(), hashlib.sha256)
     return base64.b64encode(mac.digest()).decode()
 
 
-# Usage
-api_key = "YOUR_API_KEY"
-api_secret = "YOUR_API_SECRET"
-timestamp = str(int(time.time() * 1000))
-path = "/bgw-pro/market/v3/coin/getKline"
-body = json.dumps({"chain": "sol", "contract": "...", "period": "1h", "size": 100})
-
-sig = signature(path, api_key, api_secret, timestamp, body=body)
-
-headers = {
-    "Content-Type": "application/json",
-    "x-api-key": api_key,
-    "x-api-timestamp": timestamp,
-    "x-api-signature": sig,
-}
-```
-
-### Node.js
-
-```javascript
-const crypto = require("crypto");
-
-function getSignature(apiPath, body, apiKey, apiSecret, timestamp, queryParams = {}) {
-  const content = {
-    "apiPath": apiPath,
-    "body": body,
-    "x-api-key": apiKey,
-    "x-api-timestamp": timestamp,
-  };
-
-  // Add query params
-  for (const [key, value] of Object.entries(queryParams)) {
-    content[key] = String(value);
-  }
-
-  // Sort keys lexicographically
-  const sortedKeys = Object.keys(content).sort();
-  const sortedContent = Object.fromEntries(sortedKeys.map(key => [key, content[key]]));
-  const payload = JSON.stringify(sortedContent);
-
-  return crypto
-    .createHmac("sha256", apiSecret)
-    .update(payload)
-    .digest("base64");
-}
-
-// Usage
-const apiKey = "YOUR_API_KEY";
-const apiSecret = "YOUR_API_SECRET";
-const timestamp = Date.now().toString();
-const path = "/bgw-pro/market/v3/coin/getKline";
-const body = JSON.stringify({ chain: "sol", contract: "...", period: "1h", size: 100 });
-
-const sig = getSignature(path, body, apiKey, apiSecret, timestamp);
+def bgw_post(path, payload, api_key, api_secret):
+    body = json.dumps(payload, separators=(",", ":"), ensure_ascii=False)
+    timestamp = str(int(time.time() * 1000))
+    headers = {
+        "Content-Type": "application/json",
+        "x-api-key": api_key,
+        "x-api-timestamp": timestamp,
+        "x-api-signature": signature(path, api_key, api_secret, timestamp, body=body),
+    }
+    # data= sends the signed bytes unchanged; json= would re-serialize them
+    return requests.post(HOST + path, data=body.encode(), headers=headers, timeout=30)
 ```
 
 ### Go
@@ -171,11 +184,11 @@ func signature(path, apiKey, apiSecret, timestamp string, query map[string]strin
     contentMap["x-api-key"] = apiKey
     contentMap["x-api-timestamp"] = timestamp
     contentMap["apiPath"] = path
-    contentMap["body"] = body
     for key, value := range query {
         contentMap[key] = value
     }
-    content, _ := json.Marshal(contentMap)
+    contentMap["body"] = body
+    content, _ := json.Marshal(contentMap) // sorts keys and applies the expected escaping
     mac := hmac.New(sha256.New, []byte(apiSecret))
     mac.Write(content)
     return base64.StdEncoding.EncodeToString(mac.Sum(nil))
@@ -185,28 +198,68 @@ func signature(path, apiKey, apiSecret, timestamp string, query map[string]strin
 ### Java
 
 ```java
-public static String signature(String path, String apiKey, String apiSecret, 
-                                String timestamp, Map<String, String> query, String body) throws Exception {
+public static String signature(String path, String apiKey, String apiSecret,
+                               String timestamp, Map<String, String> query, String body) throws Exception {
     TreeMap<String, String> mapping = new TreeMap<>();
     mapping.put("x-api-key", apiKey);
     mapping.put("x-api-timestamp", timestamp);
     mapping.put("apiPath", path);
     mapping.put("body", body);
-    
     if (query != null) {
         mapping.putAll(query);
     }
-    
-    String content = new Gson().toJson(mapping);
-    
-    Mac sha256HMAC = Mac.getInstance("HmacSHA256");
-    SecretKeySpec secretKey = new SecretKeySpec(apiSecret.getBytes(), "HmacSHA256");
-    sha256HMAC.init(secretKey);
-    byte[] mac = sha256HMAC.doFinal(content.getBytes());
-    
-    return Base64.getEncoder().encodeToString(mac);
+
+    // Gson escapes '=' and '\'' by default, which the server does not expect
+    String content = new GsonBuilder().disableHtmlEscaping().create().toJson(mapping)
+            .replace("<", "\\u003c")
+            .replace(">", "\\u003e")
+            .replace("&", "\\u0026");
+
+    Mac mac = Mac.getInstance("HmacSHA256");
+    mac.init(new SecretKeySpec(apiSecret.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
+    return Base64.getEncoder().encodeToString(mac.doFinal(content.getBytes(StandardCharsets.UTF_8)));
 }
 ```
+
+---
+
+## Official SDKs
+
+| Language | Repository | Install |
+|----------|------------|---------|
+| Go | https://github.com/bitgetwallet/tob-api-sdk | `go get github.com/bitgetwallet/tob-api-sdk` |
+| TypeScript | https://github.com/bitgetwallet/tob-api-sdk-ts | `npm install @bitget-wallet/api` |
+
+```typescript
+import { BitgetWalletApiClient } from "@bitget-wallet/api";
+import { createSigningFetch } from "@bitget-wallet/api/auth";
+
+const client = new BitgetWalletApiClient({
+  fetch: createSigningFetch({
+    apiKey: process.env.TOB_API_KEY!,
+    apiSecret: process.env.TOB_API_SECRET!,
+  }),
+});
+
+const quote = await client.instructionMode.instructionQuote({
+  fromChain: "bnb",
+  fromContract: "0x55d398326f99059ff775485246999027b3197955",
+  fromAmount: "1",
+  toChain: "bnb",
+  toContract: "0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d",
+});
+```
+
+---
+
+## HTTP Status Codes
+
+| Code | Description |
+|------|-------------|
+| 200 | Success (still check `status` in the body) |
+| 400 | Bad request (a missing auth header is reported as plain text, e.g. `missing header x-api-key`) |
+| 403 | Forbidden (not whitelisted or signature error) |
+| 429 | Rate limited |
 
 ---
 
@@ -215,51 +268,25 @@ public static String signature(String path, String apiKey, String apiSecret,
 ### Q: Getting 403 Forbidden?
 
 Check in this order:
-1. **IP whitelist** — Is your server IP registered with the Bitget Wallet team?
-2. **API Key** — Is `x-api-key` correct?
-3. **Timestamp** — Is `x-api-timestamp` within ±10 minutes of server time? Use milliseconds.
-4. **Signature** — Common signature errors:
-   - Keys not sorted lexicographically
-   - `body` field not properly JSON-stringified
-   - Using seconds instead of milliseconds for timestamp
-   - `apiPath` includes query parameters (it should NOT)
+1. **API Key** — is `x-api-key` correct and active in the portal?
+2. **Timestamp** — milliseconds, within ±10 minutes of server time (use NTP).
+3. **Signature** — common errors:
+   - Outer keys not sorted lexicographically
+   - Body signed and body sent are not byte-identical (the HTTP client re-serialized it)
+   - Escaping differs from Go `json.Marshal` (see Step 2)
+   - `apiPath` includes the query string (it must not)
+4. **Allowlist** — if an IP allowlist is configured for your key, is the server IP on it?
+
+### Q: Getting `missing header x-api-key` on a trading endpoint?
+
+Trading endpoints require the same HMAC headers as every other endpoint. Older integrations that send only a partner code header must switch to HMAC.
 
 ### Q: Getting 429 Too Many Requests?
 
-You've hit the rate limit. Options:
-1. Reduce request frequency
-2. Use batch endpoints (`batchGetBaseInfo`, `batchGetTxInfo`) instead of multiple single calls
-3. Contact your representative to apply for higher rate limits
+1. Reduce request frequency and back off before retrying
+2. Use batch endpoints (`batchGetBaseInfo`, `batchGetTxInfo`, `batchGetFullInfo`)
+3. Ask your representative for a higher limit
 
-### Q: Can I use the test API Key in production?
+### Q: Signature works locally but fails on the server?
 
-**No.** The test key has a 2 QPS rate limit and is shared by all developers. Apply for your own production key through your integration representative.
-
-### Q: How do I get a production API Key?
-
-Contact your Bitget Wallet integration representative. You'll need to provide:
-1. Your company/project name
-2. Expected request volume (QPS)
-3. Server IP addresses for whitelisting
-
-### Q: Do Swap Order endpoints use the same authentication?
-
-Swap Order endpoints (`/bgw-pro/swapx/order/*`) use the `Partner-Code` header instead of HMAC signature. Your partner code is provided separately from your API Key.
-
-```bash
-# Market Data — uses HMAC auth
-curl -X POST 'https://bopenapi.bgwapi.io/bgw-pro/market/v3/coin/getKline' \
-  -H 'x-api-key: YOUR_KEY' \
-  -H 'x-api-timestamp: 1710000000000' \
-  -H 'x-api-signature: YOUR_SIG' \
-  -d '...'
-
-# Swap Order — uses Partner-Code
-curl -X POST 'https://bopenapi.bgwapi.io/bgw-pro/swapx/order/getSwapPrice' \
-  -H 'Partner-Code: YOUR_PARTNER_CODE' \
-  -d '...'
-```
-
-### Q: Signature works locally but fails on server?
-
-Most likely a **clock sync issue**. Ensure your server time is accurate (use NTP). The timestamp must be within ±10 minutes of Bitget's server time.
+Usually clock drift. Sync the server clock with NTP.

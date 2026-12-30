@@ -4,7 +4,9 @@
 
 The Token API provides token information queries, rankings, liquidity analysis, and security audits.
 
-**API Host**: `https://bopenapi.bgwapi.io`
+**API Host**: `https://bopenapi.bgwapi.io`. All requests use the HMAC headers from [authentication.md](authentication.md).
+
+For base info, market data and security audit in one call, see [batchGetFullInfo](market-data.md#4-batch-get-full-token-info).
 
 ---
 
@@ -311,7 +313,7 @@ Both `hotpicks` and `Hotpicks` work in practice. But recommended to follow offic
 
 ### Q: Which chains does security audit support?
 
-Security audit supports all 32 market data chains. However, some tokens on newer chains may return `support: 0`, meaning audit is not yet available for that token.
+Query chains listed under Market & Price in [chains.md](chains.md). A token may return `support: 0`, meaning an audit is not available for it.
 
 ### Q: How to assess if a token is safe?
 
@@ -323,8 +325,8 @@ Use multiple signals — no single indicator is definitive:
 | `buyTax` or `sellTax` > 5% | security | 🔴 High — likely scam |
 | `freezeAuth: true` (Solana) | security | 🟡 Medium — can be frozen |
 | `holders` < 100 | token-info | 🟡 Medium — very early or abandoned |
-| Top 10 holders > 50% | token-info | 🟡 Medium — rug pull risk |
-| `dev_rug_percent` > 25% | token-info | 🔴 High — developer has rug history |
+| `top10_holder_percent` > 0.5 | token-info | 🟡 Medium — rug pull risk |
+| `dev_rug_percent` > 0.25 | batchGetFullInfo | 🔴 High — developer has rug history |
 | LP lock = 0% | liquidity | 🟡 Medium — creator can pull liquidity |
 | Pool liquidity < $10K | liquidity | 🟡 Medium — large trades cause extreme slippage |
 
